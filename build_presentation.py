@@ -12,6 +12,7 @@ from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.enum.shapes import MSO_SHAPE, MSO_CONNECTOR
 from pptx.enum.dml import MSO_LINE, MSO_FILL
+from pptx.oxml.ns import qn
 import math
 
 # ─────────────────────────── DESIGN TOKENS — Premium System ───────────────────────────
@@ -44,8 +45,8 @@ DANGER    = RGBColor(0xFF, 0x7A, 0x6A)   # Coral danger
 TEAL      = RGBColor(0x00, 0xE5, 0xC7)   # Accent teal
 
 # Typography — Distinctive, not generic
-FONT_DISPLAY = "Segoe UI"        # For headlines (bold, distinctive)
-FONT_UI      = "Segoe UI"        # For UI elements
+FONT_DISPLAY = "Calibri"         # Cross-platform, clean humanist sans
+FONT_UI      = "Calibri"         # For UI elements
 FONT_MONO    = "Consolas"        # For code/technical
 
 prs = Presentation()
@@ -97,6 +98,39 @@ def bg_gradient(slide, angle=125.0, stops=None):
             lin.set('ang', str(int(angle * 60000)))  # angle in 1/60000 degrees
     sh.line.fill.background()
 
+def soft_glow(slide, cx, cy, r, color, alpha_pct=16):
+    """True soft radial glow: radial gradient from colored alpha to fully transparent."""
+    sh = slide.shapes.add_shape(MSO_SHAPE.OVAL,
+        Inches(cx - r), Inches(cy - r), Inches(r * 2), Inches(r * 2))
+    no_shadow(sh)
+    sh.line.fill.background()
+    sh.fill.gradient()
+    spPr = sh._element.spPr
+    grad_fill = spPr.find(qn('a:gradFill'))
+    if grad_fill is None:
+        return sh
+    gs_lst = grad_fill.find(qn('a:gsLst'))
+    if gs_lst is None:
+        return sh
+    for child in list(gs_lst):
+        gs_lst.remove(child)
+    hexv = '%02X%02X%02X' % tuple(bytes(color))
+    # Center: colored with alpha. Edge: same color, alpha 0.
+    for pos, alpha in [(0, alpha_pct * 1000), (100000, 0)]:
+        gs = grad_fill.makeelement(qn('a:gs'), {'pos': str(pos)})
+        gs_lst.append(gs)
+        clr = gs.makeelement(qn('a:srgbClr'), {'val': hexv})
+        gs.append(clr)
+        a = clr.makeelement(qn('a:alpha'), {'val': str(alpha)})
+        clr.append(a)
+    # Switch linear gradient to radial path
+    lin = grad_fill.find(qn('a:lin'))
+    if lin is not None:
+        grad_fill.remove(lin)
+    path = grad_fill.makeelement(qn('a:path'), {'path': 'circle'})
+    grad_fill.append(path)
+    return sh
+
 def bg_with_mesh(slide):
     """Premium background: gradient + subtle mesh glow + vignette."""
     # Base gradient
@@ -107,18 +141,10 @@ def bg_with_mesh(slide):
         (0.75, NAVY2),
         (1.0, RGBColor(0x0A, 0x14, 0x38))
     ])
-    # Subtle radial glow spots (simulated with transparent shapes)
-    for cx, cy, r, color, opacity in [
-        (2.0, 2.5, 3.5, BLUE, 0.03),
-        (11.0, 5.0, 4.0, PURPLE, 0.025),
-        (6.6, 3.75, 5.0, RGBColor(0x1A, 0x2A, 0x6A), 0.04)
-    ]:
-        glow = slide.shapes.add_shape(MSO_SHAPE.OVAL,
-            Inches(cx - r), Inches(cy - r), Inches(r * 2), Inches(r * 2))
-        no_shadow(glow)
-        glow.fill.solid()
-        glow.fill.fore_color.rgb = color
-        glow.line.fill.background()
+    # Atmospheric radial glows — true alpha gradients
+    soft_glow(slide, 1.6, 2.2, 3.8, BLUE, 10)
+    soft_glow(slide, 11.8, 5.6, 4.4, PURPLE, 9)
+    soft_glow(slide, 6.6, 3.6, 5.2, RGBColor(0x2A, 0x3E, 0x8E), 12)
     # Bottom accent line
     ln = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0),
                                 Inches(SLIDE_H - 0.04),
@@ -152,6 +178,11 @@ def bg_title_slide(slide):
         (0.8, NAVY2),
         (1.0, RGBColor(0x0A, 0x14, 0x38))
     ])
+    # Atmospheric corner glows first (behind rings)
+    soft_glow(slide, 1.2, 1.0, 3.4, BLUE, 10)
+    soft_glow(slide, 12.2, 1.0, 3.2, PURPLE, 9)
+    soft_glow(slide, 0.8, 7.0, 3.0, TEAL, 8)
+    soft_glow(slide, 12.4, 6.8, 3.2, BLUE, 7)
     # Concentric rings
     for d, col, w in [
         (5.8, RGBColor(0x1E, 0x30, 0x70), 0.8),
@@ -165,19 +196,25 @@ def bg_title_slide(slide):
         ring.fill.background()
         ring.line.color.rgb = col
         ring.line.width = Pt(w)
-    # Corner accent glows
-    for x, y, color in [
-        (0.5, 0.5, BLUE),
-        (SLIDE_W - 0.5, 0.5, PURPLE),
-        (0.5, SLIDE_H - 0.5, TEAL),
-        (SLIDE_W - 0.5, SLIDE_H - 0.5, BLUE)
-    ]:
-        glow = slide.shapes.add_shape(MSO_SHAPE.OVAL,
-            Inches(x - 1.5), Inches(y - 1.5), Inches(3), Inches(3))
-        no_shadow(glow)
-        glow.fill.solid()
-        glow.fill.fore_color.rgb = color
-        glow.line.fill.background()
+    # Bottom accent line
+    ln = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0),
+                                Inches(SLIDE_H - 0.04),
+                                Inches(SLIDE_W), Inches(0.04))
+    no_shadow(ln)
+    ln.fill.gradient()
+    sp = ln._element
+    grad_fill = sp.find('.//' + qn('a:gradFill'))
+    if grad_fill is not None:
+        gs_lst = grad_fill.find(qn('a:gsLst'))
+        if gs_lst is not None:
+            for child in list(gs_lst):
+                gs_lst.remove(child)
+            for pos, color in [(0.0, BLUE), (0.5, PURPLE), (1.0, TEAL)]:
+                gs = gs_lst.makeelement(qn('a:gs'), {'pos': str(int(pos * 100000))})
+                gs_lst.append(gs)
+                srgb = gs.makeelement(qn('a:srgbClr'), {'val': '%02X%02X%02X' % tuple(bytes(color))})
+                gs.append(srgb)
+    ln.line.fill.background()
 
 def tx(slide, x, y, w, h, paras, align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.TOP, wrap=True):
     """Enhanced text box with full control."""
@@ -356,22 +393,22 @@ def circle_premium(slide, cx, cy, d, text=None, size=12, fill=None, line=BLUE,
 def header_premium(slide, num_label, title, subtitle=None, accent_color=BLUE):
     # Slide number chip
     w_ = min(4.6, 0.1 * len(num_label) + 0.5)
-    chip_premium(slide, 0.55, 0.32, w_, 0.36, num_label, size=10, color=accent_color,
+    chip_premium(slide, 0.55, 0.30, w_, 0.34, num_label, size=10, color=accent_color,
                  fill=None, line=accent_color, bold=True, radius=0.4)
     # Title
-    tx(slide, 0.55, 0.8, 11.8, 0.8,
-       [dict(text=title, size=30, color=WHITE, bold=True, font=FONT_DISPLAY, kerning=0.5)])
+    tx(slide, 0.55, 0.74, 11.8, 0.72,
+       [dict(text=title, size=29, color=WHITE, bold=True, font=FONT_DISPLAY, kerning=0.5)])
     # Accent bar
     bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.58),
-                                 Inches(1.52), Inches(1.0), Inches(0.06))
+                                 Inches(1.46), Inches(1.0), Inches(0.05))
     no_shadow(bar)
     bar.fill.solid()
     bar.fill.fore_color.rgb = accent_color
     bar.line.fill.background()
-    # Subtitle
+    # Subtitle — sits on the bar line, right of the accent bar, ends above content
     if subtitle:
-        tx(slide, 1.75, 1.48, 10.5, 0.45,
-           [dict(text=subtitle, size=13, color=MUTED, italic=True, font=FONT_UI)],
+        tx(slide, 1.75, 1.36, 10.6, 0.32,
+           [dict(text=subtitle, size=12, color=MUTED, italic=True, font=FONT_UI)],
            align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.MIDDLE)
 
 def footer_premium(slide, num, total=15):
@@ -949,15 +986,23 @@ header_premium(s, "SLIDE 02  —  THE PROBLEM", "Our Digital Life Is Fragmented"
                "Everyday reality: too many apps, too much switching, not enough getting done", BLUE)
 
 # Left: Problem cards
-card_premium(s, 0.55, 1.75, 6.3, 4.9, fill=CARD, line=BORDER, radius=0.12, glow=True, glow_color=DANGER)
-bullet_rich(s, 0.95, 2.0, 5.5, 4.5, [
+card_premium(s, 0.55, 1.78, 6.3, 4.88, fill=CARD, line=BORDER, radius=0.12, glow=True, glow_color=DANGER)
+bullet_rich(s, 0.95, 2.0, 5.5, 3.9, [
     "App Overload: We use 8–12 apps daily for basic work",
     "Context Switching: Every switch drains 20+ minutes of focus",
     "Missed Deadlines: Important items buried across silos",
     "Manual Sync: Copying tasks between Calendar, Notes, Email",
     "Broken Integrations: Apps don't talk to each other natively",
     "Managing Apps, Not Work: Time spent on tool management > actual output"
-], size=13.5, gap=12, marker="▸  ", marker_color=DANGER)
+], size=13.5, gap=11, marker="▸  ", marker_color=DANGER)
+
+# Bottom insight strip inside the card
+divider(s, 0.95, 5.86, 5.5, color=BORDER, thickness=1)
+tx(s, 0.95, 5.98, 5.5, 0.26,
+   [dict(text="THE REAL COST", size=8, color=DANGER, bold=True, font=FONT_UI)])
+tx(s, 0.95, 6.22, 5.5, 0.3,
+   [dict(text="Time lost managing tools — instead of doing the work.", size=11.5,
+         color=WHITE, italic=True, font=FONT_UI)])
 
 # Right: Visual metaphor — person surrounded by disconnected apps
 cx, cy = 9.9, 4.3
@@ -1009,6 +1054,17 @@ bullet_rich(s, 0.95, 3.4, 5.5, 3.0, [
     "Coordinated Execution: Multi-step task planning",
     "One Result: Organised, summarised, scheduled"
 ], size=13, gap=8, marker="✦  ", marker_color=PURPLE)
+
+# Chatbot vs Agent strip inside the left card
+tx(s, 0.95, 5.86, 5.5, 0.24,
+   [dict(text="THE  DIFFERENCE", size=8, color=MUTED, bold=True, font=FONT_UI)])
+chip_premium(s, 0.95, 6.12, 2.3, 0.44, "Chatbot", size=10, color=MUTED,
+             fill=CARD, line=BORDER, radius=0.2, bold=True,
+             sub="answers questions", sub_size=7.5, sub_color=MUTED2)
+arrow_right_premium(s, 3.34, 6.24, 0.28, 0.2, fill=PURPLE)
+chip_premium(s, 3.72, 6.12, 2.75, 0.44, "EKATVA Agent", size=10, color=BLUE,
+             fill=CARD_HI, line=BLUE, radius=0.2, bold=True,
+             sub="completes tasks", sub_size=7.5, sub_color=SOFT)
 
 # Right: Flow visual
 rx = 7.2
@@ -1103,10 +1159,22 @@ for label, colr in mini:
 tx(s, 7.45, 6.25, 5.1, 0.3,
    [dict(text="Works identically with text or voice input.", size=10, color=MUTED, italic=True, font=FONT_UI)],
    anchor=MSO_ANCHOR.MIDDLE)
-tx(s, 0.55, 6.65, 6.5, 0.35,
-   [dict(text="Every step stays visible — sensitive actions wait for approval, and answers carry clickable source citations.",
-          size=10.5, color=BLUE, italic=True, font=FONT_UI)],
-   anchor=MSO_ANCHOR.MIDDLE)
+
+# Approval-first callout (fills the lower-left area)
+card_premium(s, 0.55, 4.86, 6.45, 1.62, fill=CARD, line=BORDER_HI, radius=0.1)
+tx(s, 0.8, 4.98, 6.0, 0.3,
+   [dict(text="APPROVAL-FIRST BY DESIGN", size=9, color=GOLD, bold=True, font=FONT_UI)])
+approval = [
+    ("Nothing irreversible happens without your OK", GOLD),
+    ("Full execution history — every action visible", BLUE),
+    ("Every answer carries clickable source citations", TEAL),
+]
+for k, (txt_, col) in enumerate(approval):
+    yk = 5.32 + k * 0.36
+    circle_premium(s, 0.94, yk + 0.13, 0.14, None, fill=col, line=None)
+    tx(s, 1.12, yk, 5.7, 0.3,
+       [dict(text=txt_, size=10.5, color=SOFT, font=FONT_UI)],
+       anchor=MSO_ANCHOR.MIDDLE)
 
 footer_premium(s, 4)
 notes(s, N4)
@@ -1126,17 +1194,19 @@ cats = [
     ("STUDENT LIFE", TEAL, ["Track assignments", "Organise study schedules", "Create task lists", "Manage deadlines"]),
     ("PROFESSIONAL WORK", GOLD, ["Organise meetings", "Coordinate tasks", "Prepare daily summaries", "Automate repetitive workflows"]),
 ]
-dims = [(0.55, 1.75), (6.85, 1.75), (0.55, 4.2), (6.85, 4.2)]
-for (x, y), (nm, ac, its) in zip(dims, cats):
+dims = [(0.55, 1.82), (6.85, 1.82), (0.55, 4.27), (6.85, 4.27)]
+initials = ["P", "C", "S", "W"]
+for (x, y), (nm, ac, its), ini in zip(dims, cats, initials):
     card_premium(s, x, y, 5.95, 2.28, fill=CARD, line=ac, radius=0.1, line_w=1.5, glow=True, glow_color=ac)
-    # Icon circle
-    circle_premium(s, x + 0.5, y + 0.5, 0.48, None, fill=ac, line=None, glow=True)
+    # Icon circle with category initial
+    circle_premium(s, x + 0.5, y + 0.5, 0.5, ini, size=16, fill=ac, line=None,
+                   color=NAVY, bold=True, glow=True)
     # Category name
     tx(s, x + 0.95, y + 0.2, 4.6, 0.5,
        [dict(text=nm, size=15, color=WHITE, bold=True, font=FONT_DISPLAY, align=PP_ALIGN.LEFT)],
        anchor=MSO_ANCHOR.MIDDLE)
     # Items
-    bullet_rich(s, x + 0.5, y + 0.85, 5.1, 1.35, its, size=11, gap=5, marker="▸  ", marker_color=ac)
+    bullet_rich(s, x + 0.5, y + 0.88, 5.1, 1.35, its, size=11, gap=5, marker="▸  ", marker_color=ac)
 
 # Disclaimer
 tx(s, 0.55, 6.6, 12.2, 0.4,
@@ -1194,7 +1264,7 @@ bands = [
     ]),
 ]
 
-by, bh, bgp = 1.66, 0.62, 0.08
+by, bh, bgp = 1.8, 0.60, 0.075
 for i, (nm, ac, comps) in enumerate(bands):
     y = by + i * (bh + bgp)
     # Category label
@@ -1244,52 +1314,62 @@ comps = [
      "Gap: office/IT oriented with complex setup — not for personal use"),
 ]
 
-cy0 = 1.72
+cy0 = 1.8
 for i, (nm, ac, ds, gap) in enumerate(comps):
-    y = cy0 + i * 0.98
-    card_premium(s, 0.55, y, 6.5, 0.9, fill=CARD, line=BORDER, radius=0.14)
-    chip_premium(s, 0.75, y + 0.09, 1.6, 0.42, nm, size=10.5, fill=CARD_HI, line=ac, radius=0.3, bold=True)
-    tx(s, 2.5, y + 0.09, 4.4, 0.44,
+    y = cy0 + i * 0.96
+    card_premium(s, 0.55, y, 6.5, 0.88, fill=CARD, line=BORDER, radius=0.14)
+    chip_premium(s, 0.75, y + 0.08, 1.6, 0.40, nm, size=10.5, fill=CARD_HI, line=ac, radius=0.3, bold=True)
+    tx(s, 2.5, y + 0.08, 4.4, 0.42,
        [dict(text=ds, size=9.5, color=SOFT, line=1.02, font=FONT_UI)],
        anchor=MSO_ANCHOR.MIDDLE)
-    tx(s, 0.78, y + 0.54, 6.0, 0.3,
+    tx(s, 0.78, y + 0.52, 6.0, 0.3,
        [dict(text=gap, size=9, color=DANGER, italic=True, line=1.0, font=FONT_UI)],
        anchor=MSO_ANCHOR.TOP)
 
 # Right: Why EKATVA is Different
-card_premium(s, 7.2, 1.72, 5.58, 4.98, fill=CARD_HI, line=BLUE, radius=0.08, glow=True, glow_color=BLUE)
-tx(s, 7.45, 1.88, 5.1, 0.35,
+card_premium(s, 7.2, 1.8, 5.58, 4.9, fill=CARD_HI, line=BLUE, radius=0.08, glow=True, glow_color=BLUE)
+tx(s, 7.45, 1.94, 5.1, 0.32,
    [dict(text="WHY EKATVA IS DIFFERENT", size=10.5, color=BLUE, bold=True, font=FONT_UI)])
-tx(s, 7.45, 2.24, 5.1, 0.55,
+tx(s, 7.45, 2.28, 5.1, 0.55,
    [dict(text="Each tool above is strong at one layer. EKATVA is designed to combine every layer in one personal product:",
           size=10, color=SOFT, italic=True, line=1.1, font=FONT_UI)],
    anchor=MSO_ANCHOR.TOP)
 
-bullet_rich(s, 7.45, 2.9, 5.1, 2.4, [
+bullet_rich(s, 7.45, 2.94, 5.1, 1.85, [
     "Chatbot simplicity + agent actions + automation, together",
     "Zero workflow building — commands in plain language",
     "Personal memory, daily briefings & proactive reminders",
     "Transparent history with per-action approvals",
     "Learns from web docs; monitors pages & GitHub repos",
     "Freemium from ₹0, built for students & professionals",
-], size=10, gap=8, marker="✦  ", marker_color=BLUE)
+], size=10, gap=6, marker="✦  ", marker_color=BLUE)
+
+# Layer coverage strip
+tx(s, 7.45, 4.82, 5.1, 0.26,
+   [dict(text="ONE PRODUCT, EVERY LAYER", size=8, color=MUTED, bold=True, font=FONT_UI)])
+layers = ["Chat", "Actions", "Automate", "Memory", "Briefings", "Approvals"]
+lx = 7.45
+for lname in layers:
+    chip_premium(s, lx, 5.1, 0.8, 0.3, lname, size=7.5, color=SOFT,
+                 fill=CARD, line=BORDER_HI, radius=0.4, bold=True)
+    lx += 0.85
 
 # Validation note
-tx(s, 7.45, 5.55, 5.1, 0.5,
+tx(s, 7.45, 5.56, 5.1, 0.5,
    [dict(text="Fast-growing Deep Research category — Perplexity, ChatGPT and Gemini validate the demand for autonomous, cited research assistants.",
-          size=9, color=MUTED, italic=True, line=1.1, font=FONT_UI)],
+          size=8.5, color=MUTED, italic=True, line=1.1, font=FONT_UI)],
    anchor=MSO_ANCHOR.TOP)
 
 # Unique badge
-chip_premium(s, 7.45, 6.15, 5.1, 0.44,
+chip_premium(s, 7.45, 6.14, 5.1, 0.42,
              "Unique: no single tool combines ALL of these in one everyday command centre.",
-             size=9.5, color=GOLD, bold=True, italic=True,
+             size=9, color=GOLD, bold=True, italic=True,
              fill=None, line=GOLD, radius=0.25, align=PP_ALIGN.CENTER)
 
 # Fairness note
-tx(s, 0.55, 6.7, 6.5, 0.4,
+tx(s, 0.55, 6.62, 6.5, 0.36,
    [dict(text="Typical positioning in each category — existing products are powerful, and exact features vary and evolve fast.",
-          size=9.5, color=MUTED2, italic=True, line=1.05, font=FONT_UI)],
+          size=9, color=MUTED2, italic=True, line=1.05, font=FONT_UI)],
    anchor=MSO_ANCHOR.MIDDLE)
 
 footer_premium(s, 7)
@@ -1318,12 +1398,12 @@ pil = [
     "User approval before sensitive actions",
 ]
 for i, p_ in enumerate(pil):
-    tx(s, 0.55, 1.7 + i * 0.47, 4.65, 0.45,
+    tx(s, 0.55, 1.9 + i * 0.42, 4.65, 0.40,
        [dict(text="✦  " + p_, size=10.5, color=SOFT, font=FONT_UI)],
        anchor=MSO_ANCHOR.MIDDLE)
 
 # Right: Comparison table
-cc = card_premium(s, 5.35, 1.68, 7.43, 4.45, fill=CARD, line=BORDER, radius=0.1)
+cc = card_premium(s, 5.35, 1.78, 7.43, 4.4, fill=CARD, line=BORDER, radius=0.1)
 
 # Column headers
 cols = [("Simple Chatbot", MUTED), ("Automation Tool", MUTED), ("EKATVA (proposed)", BLUE)]
@@ -1331,7 +1411,7 @@ colx = [8.2, 9.7, 11.2]
 colw = 1.4
 
 for x, (cnm, cc_) in zip(colx, cols):
-    chip_premium(s, x, 1.86, colw, 0.5, cnm, size=9, color=cc_,
+    chip_premium(s, x, 1.96, colw, 0.5, cnm, size=9, color=cc_,
                  fill=CARD_HI, line=cc_ if cc_ == BLUE else BORDER, radius=0.4, align=PP_ALIGN.CENTER)
 
 # Table rows
@@ -1342,12 +1422,12 @@ rowsc = [
     ("Shows execution history", "No", "Limited", "Planned"),
     ("Personal proactive assistant", "No", "No", "Planned"),
 ]
-ry0 = 2.5
+ry0 = 2.62
 for i, (lbl, a, b, c_) in enumerate(rowsc):
-    y = ry0 + i * 0.6
+    y = ry0 + i * 0.58
     if i > 0:
         conn(s, 5.75, y, 12.5, y, color=RGBColor(0x1E, 0x2A, 0x56), w=0.6)
-    tx(s, 5.55, y, 2.55, 0.56,
+    tx(s, 5.55, y, 2.55, 0.54,
        [dict(text=lbl, size=10, color=SOFT, line=1.0, font=FONT_UI)],
        anchor=MSO_ANCHOR.MIDDLE)
     for x, v in zip(colx, (a, b, c_)):
@@ -1355,20 +1435,20 @@ for i, (lbl, a, b, c_) in enumerate(rowsc):
         lim = v == "Limited"
         colr = BLUE if v == "Planned" else (WHITE if good else MUTED)
         sym = "✓ " if good else "– "
-        tx(s, x - 0.05, y, colw, 0.56,
+        tx(s, x - 0.05, y, colw, 0.54,
            [dict(text=sym + v, size=10, color=colr, bold=(not lim), italic=lim, font=FONT_UI, align=PP_ALIGN.CENTER)],
            align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE)
 
-tx(s, 5.35, 5.55, 7.43, 0.5,
+tx(s, 5.35, 5.66, 7.43, 0.44,
    [dict(text="Typical products grouped by category — exact features vary by product. EKATVA entries are our proposed design.",
           size=8.5, color=MUTED2, italic=True, line=1.05, font=FONT_UI)],
    anchor=MSO_ANCHOR.MIDDLE)
 
 # Quote card
-qb = card_premium(s, 0.55, 6.25, 12.23, 0.62, fill=PURPLE_D, line=PURPLE, radius=0.25, line_w=1.5)
-tx(s, 0.8, 6.25, 11.7, 0.62,
+qb = card_premium(s, 0.55, 6.32, 12.23, 0.58, fill=PURPLE_D, line=PURPLE, radius=0.25, line_w=1.5)
+tx(s, 0.8, 6.32, 11.7, 0.58,
    [dict(text="\"EKATVA is not just about connecting apps. It is about making your digital life easier to manage.\"",
-          size=13.5, color=WHITE, bold=True, italic=True, font=FONT_DISPLAY, align=PP_ALIGN.CENTER)],
+          size=13, color=WHITE, bold=True, italic=True, font=FONT_DISPLAY, align=PP_ALIGN.CENTER)],
    anchor=MSO_ANCHOR.MIDDLE)
 
 footer_premium(s, 8)
@@ -1393,18 +1473,20 @@ seg = [
 
 xw, gap = 2.32, 0.16
 x0 = 0.55
+seg_initials = ["S", "P", "F", "E", "B"]
 for i, (nm, ac, ds, prim) in enumerate(seg):
     x = x0 + i * (xw + gap)
     fillc = CARD_HI if prim else CARD
     lc = ac if prim else BORDER
-    card_premium(s, x, 1.8, xw, 2.9, fill=fillc, line=lc, radius=0.1, line_w=1.5 if prim else 1.0, glow=prim, glow_color=ac)
-    circle_premium(s, x + xw/2, 2.35, 0.58, None, fill=ac, line=None, glow=True)
-    tx(s, x + 0.12, 2.72, xw - 0.24, 0.7,
-       [dict(text=nm, size=13, color=WHITE, bold=True, font=FONT_DISPLAY, align=PP_ALIGN.CENTER, line=1.02)])
-    tx(s, x + 0.15, 3.45, xw - 0.3, 1.0,
+    card_premium(s, x, 1.82, xw, 2.9, fill=fillc, line=lc, radius=0.1, line_w=1.5 if prim else 1.0, glow=prim, glow_color=ac)
+    circle_premium(s, x + xw/2, 2.37, 0.6, seg_initials[i], size=17, fill=ac, line=None,
+                   color=NAVY, bold=True, glow=True)
+    tx(s, x + 0.12, 2.74, xw - 0.24, 0.7,
+       [dict(text=nm, size=12.5, color=WHITE, bold=True, font=FONT_DISPLAY, align=PP_ALIGN.CENTER, line=1.02)])
+    tx(s, x + 0.15, 3.46, xw - 0.3, 1.0,
        [dict(text=ds, size=10, color=SOFT, align=PP_ALIGN.CENTER, line=1.1, font=FONT_UI)])
     if prim:
-        chip_premium(s, x + 0.26, 4.25, xw - 0.52, 0.3, "PRIMARY", size=8.5,
+        chip_premium(s, x + 0.26, 4.26, xw - 0.52, 0.3, "PRIMARY", size=8.5,
                      color=NAVY, fill=ac, line=None, radius=0.4, bold=True)
 
 # Primary target callout
@@ -1445,24 +1527,24 @@ mvp = [
     "Execution history",
     "Approval before sensitive actions",
 ]
-gx0, gy0, cw2, chh2 = 0.55, 1.72, 2.94, 0.48
+gx0, gy0, cw2, chh2 = 0.55, 1.78, 2.94, 0.46
 for i, m in enumerate(mvp):
     r_, c_ = divmod(i, 2)
     x = gx0 + c_ * (cw2 + 0.16)
-    y = gy0 + r_ * (chh2 + 0.1)
+    y = gy0 + r_ * (chh2 + 0.095)
     chip_premium(s, x, y, cw2, chh2, m, size=10, color=WHITE, fill=CARD,
                  line=BORDER, align=PP_ALIGN.LEFT, radius=0.25, icon="✓")
 
-tx(s, 0.55, 6.5, 6.3, 0.5,
+tx(s, 0.55, 6.4, 6.3, 0.5,
    [dict(text="15 proposed features — nothing shown is completed development.",
           size=10, color=GOLD, italic=True, font=FONT_UI)],
    anchor=MSO_ANCHOR.MIDDLE)
 
 # Demo scenario card
-card_premium(s, 6.85, 1.72, 5.93, 4.92, fill=CARD_HI, line=BLUE, radius=0.08, glow=True, glow_color=BLUE)
-tx(s, 7.1, 1.88, 5.4, 0.35,
+card_premium(s, 6.85, 1.78, 5.93, 4.86, fill=CARD_HI, line=BLUE, radius=0.08, glow=True, glow_color=BLUE)
+tx(s, 7.1, 1.94, 5.4, 0.35,
    [dict(text="DEMONSTRATION SCENARIO", size=10.5, color=BLUE, bold=True, font=FONT_UI)])
-tx(s, 7.1, 2.24, 5.4, 0.8,
+tx(s, 7.1, 2.28, 5.4, 0.8,
    [dict(text="\"Check my emails, find important tasks, add them to Notion and organise my calendar for tomorrow.\"",
           size=12.5, color=WHITE, italic=True, line=1.1, font=FONT_DISPLAY)],
    anchor=MSO_ANCHOR.TOP)
@@ -1498,33 +1580,39 @@ header_premium(s, "SLIDE 11  —  BUSINESS MODEL", "How Will EKATVA Earn Money?"
                "Proposed freemium subscription model — illustrative pricing, to be validated", PURPLE)
 
 plans = [
-    ("FREE", BLUE, "₹0", ["Limited monthly AI tasks", "2–3 connected apps", "Basic automation"], False),
-    ("PRO", PURPLE, "₹299 /month", ["More connected applications", "Higher task limits",
-                                     "Personal preferences & memory", "Recurring workflows"], True),
-    ("PREMIUM", TEAL, "₹699 /month", ["Higher usage limits", "Advanced multi-step workflows",
-                                       "Proactive assistance", "Priority execution"], False),
-    ("BUSINESS / TEAM", GOLD, "Custom", ["Team workflows", "Shared automation",
-                                           "Administrative controls"], False),
+    ("FREE", BLUE, "₹0", "Start free, forever",
+     ["Limited monthly AI tasks", "2–3 connected apps", "Basic automation"], False),
+    ("PRO", PURPLE, "₹299 /month", "For daily power users",
+     ["More connected applications", "Higher task limits",
+      "Personal preferences & memory", "Recurring workflows"], True),
+    ("PREMIUM", TEAL, "₹699 /month", "For maximum automation",
+     ["Higher usage limits", "Advanced multi-step workflows",
+      "Proactive assistance", "Priority execution"], False),
+    ("BUSINESS / TEAM", GOLD, "Custom", "For teams & businesses",
+     ["Team workflows", "Shared automation",
+      "Administrative controls"], False),
 ]
 
 px0, pw, pgap = 0.55, 2.98, 0.12
-for i, (nm, ac, pr, its, hi) in enumerate(plans):
+for i, (nm, ac, pr, tag, its, hi) in enumerate(plans):
     x = px0 + i * (pw + pgap)
     fill = CARD_HI if hi else CARD
     line = ac if hi else BORDER
     lw = 2.0 if hi else 1.0
     glow = hi
-    card_premium(s, x, 1.8, pw, 4.4, fill=fill, line=line, line_w=lw, radius=0.1, glow=glow, glow_color=ac)
-    tx(s, x + 0.15, 2.0, pw - 0.3, 0.35,
-       [dict(text=nm, size=12.5, color=ac if hi else SOFT, bold=True, font=FONT_DISPLAY, align=PP_ALIGN.CENTER)])
-    tx(s, x + 0.15, 2.35, pw - 0.3, 0.5,
-       [dict(text=pr, size=18, color=WHITE, bold=True, font=FONT_DISPLAY, align=PP_ALIGN.CENTER)])
-    # Divider
-    divider(s, x + 0.45, 2.95, pw - 0.9, color=ac if hi else BORDER, thickness=1)
-    bullet_rich(s, x + 0.28, 3.1, pw - 0.5, 2.8, its, size=10.5, gap=8, marker="▸  ", marker_color=ac)
+    card_premium(s, x, 1.8, pw, 4.42, fill=fill, line=line, line_w=lw, radius=0.1, glow=glow, glow_color=ac)
     if hi:
-        chip_premium(s, x + pw/2 - 0.7, 5.55, 1.4, 0.34, "FLAGSHIP", size=9,
-                     color=NAVY, fill=ac, line=None, radius=0.4, bold=True, align=PP_ALIGN.CENTER)
+        chip_premium(s, x + pw - 1.12, 1.94, 0.94, 0.26, "FLAGSHIP", size=7.5,
+                     color=NAVY, fill=ac, line=None, radius=0.5, bold=True, align=PP_ALIGN.CENTER)
+    tx(s, x + 0.15, 1.98, pw - 0.3, 0.32,
+       [dict(text=nm, size=12, color=ac if hi else SOFT, bold=True, font=FONT_DISPLAY, align=PP_ALIGN.CENTER)])
+    tx(s, x + 0.15, 2.3, pw - 0.3, 0.48,
+       [dict(text=pr, size=18, color=WHITE, bold=True, font=FONT_DISPLAY, align=PP_ALIGN.CENTER)])
+    tx(s, x + 0.15, 2.78, pw - 0.3, 0.28,
+       [dict(text=tag, size=9, color=MUTED, italic=True, font=FONT_UI, align=PP_ALIGN.CENTER)])
+    # Divider
+    divider(s, x + 0.45, 3.12, pw - 0.9, color=ac if hi else BORDER, thickness=1)
+    bullet_rich(s, x + 0.28, 3.28, pw - 0.5, 2.8, its, size=10.5, gap=8, marker="▸  ", marker_color=ac)
 
 tx(s, 0.55, 6.4, 12.2, 0.55,
    [dict(text="Pricing note: Prices above are PROPOSED ASSUMPTIONS for the business plan — not established market prices. They would be validated through customer research and actual AI infrastructure costs.",
@@ -1554,20 +1642,25 @@ phases = [
                                            "Partnerships with relevant service providers"]),
 ]
 
+phase_keys = ["Live demos are the wow moment", "Testimonials once we have users", "Partnership-led growth"]
 px0, pw2, pgap2 = 0.55, 3.9, 0.24
 for i, (nm, ac, its) in enumerate(phases):
     x = px0 + i * (pw2 + pgap2)
-    card_premium(s, x, 1.72, pw2, 3.35, fill=CARD, line=ac if i == 0 else BORDER,
+    card_premium(s, x, 1.8, pw2, 3.3, fill=CARD, line=ac if i == 0 else BORDER,
                  radius=0.1, line_w=1.5 if i == 0 else 1.0, glow=(i==0), glow_color=ac)
-    tx(s, x + 0.2, 1.85, pw2 - 0.4, 0.6,
+    tx(s, x + 0.2, 1.92, pw2 - 0.4, 0.5,
        [dict(text=nm, size=11.5, color=ac, bold=True, font=FONT_DISPLAY, line=1.05)])
-    bullet_rich(s, x + 0.2, 2.5, pw2 - 0.4, 2.4, its, size=10.5, gap=7, marker="▸  ", marker_color=ac)
+    bullet_rich(s, x + 0.2, 2.48, pw2 - 0.4, 2.1, its, size=10.5, gap=6, marker="▸  ", marker_color=ac)
+    # Key tactic line
+    divider(s, x + 0.2, 4.42, pw2 - 0.4, color=BORDER, thickness=1)
+    tx(s, x + 0.2, 4.52, pw2 - 0.4, 0.4,
+       [dict(text="KEY: " + phase_keys[i], size=8.5, color=MUTED, italic=True, font=FONT_UI)])
     if i < 2:
-        arrow_right_premium(s, x + pw2 + 0.015, 3.15, 0.21, 0.3, fill=ac, glow=True)
+        arrow_right_premium(s, x + pw2 + 0.015, 3.2, 0.21, 0.3, fill=ac, glow=True)
 
 # Customer Journey
-tx(s, 0.55, 5.25, 6.0, 0.35,
-   [dict(text="THE CUSTOMER JOURNEY", size=10.5, color=BLUE, bold=True, font=FONT_UI)])
+tx(s, 0.55, 5.28, 6.0, 0.32,
+   [dict(text="THE CUSTOMER JOURNEY", size=10, color=BLUE, bold=True, font=FONT_UI)])
 
 journey = ["Awareness", "Free Signup", "First Automation", "Regular Usage", "Paid Subscription"]
 jx = 0.55
@@ -1607,9 +1700,9 @@ ch = [
     ("Web Misinformation", BLUE_SOFT, "Cross-verification across independent sources, citations & confidence scores"),
 ]
 
-y0, rh = 1.7, 0.7
+y0, rh = 1.78, 0.68
 for i, (c_, ac, sl) in enumerate(ch):
-    y = y0 + i * (rh + 0.09)
+    y = y0 + i * (rh + 0.085)
     # Challenge card
     card_premium(s, 0.55, y, 4.3, rh, fill=CARD, line=ac, radius=0.1, line_w=1.5, glow=True, glow_color=ac)
     tx(s, 0.8, y, 3.95, rh,
@@ -1663,13 +1756,13 @@ for i, (nm, ac, ds, fin) in enumerate(phases5):
     chip_premium(s, x, 1.95, pw3, 1.1, nm.replace("\n", " — "), size=9.5,
                  color=WHITE, fill=CARD_HI if fin else CARD,
                  line=ac if fin else BORDER, radius=0.12, align=PP_ALIGN.CENTER, bold=True)
-    # Description card
-    cd = card_premium(s, x, 4.15, pw3, 1.5, fill=CARD if not fin else CARD_HI,
+    # Description card — single text frame, vertically centred
+    cd = card_premium(s, x, 4.15, pw3, 1.55, fill=CARD if not fin else CARD_HI,
                       line=ac if fin else BORDER, radius=0.1, glow=fin, glow_color=ac)
-    for k, ln_ in enumerate(ds.split("\n")):
-        tx(s, x + 0.15, 4.32 + k * 0.42, pw3 - 0.3, 0.4,
-           [dict(text=ln_, size=10, color=SOFT, align=PP_ALIGN.CENTER, font=FONT_UI)],
-           align=PP_ALIGN.CENTER)
+    tx(s, x + 0.14, 4.15, pw3 - 0.28, 1.55,
+       [dict(text=ln_, size=9.5, color=SOFT, align=PP_ALIGN.CENTER, font=FONT_UI,
+             line=1.05, space_after=2) for ln_ in ds.split("\n")],
+       align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE)
     # Vertical connectors
     conn(s, x + pw3/2, 3.05, x + pw3/2, 3.52, color=ac, w=1.5)
     conn(s, x + pw3/2, 3.92, x + pw3/2, 4.15, color=ac, w=1.5)
@@ -1710,11 +1803,11 @@ tx(s, 1.2, 5.85, 10.93, 0.5,
    [dict(text="THANK YOU", size=22, color=WHITE, bold=True, font=FONT_DISPLAY, align=PP_ALIGN.CENTER)])
 
 # Final thought card
-ft = card_premium(s, 2.15, 6.5, 9.0, 0.62, fill=PURPLE_D, line=PURPLE, radius=0.25, line_w=1.5)
-tx(s, 2.4, 6.5, 8.5, 0.62,
+ft = card_premium(s, 1.95, 6.42, 9.45, 0.66, fill=PURPLE_D, line=PURPLE, radius=0.25, line_w=1.5)
+tx(s, 2.15, 6.42, 9.05, 0.66,
    [dict(text="\"Our goal is not to create another app that people have to manage — "
              "but an intelligent assistant that helps them manage everything else.\"",
-          size=11.5, color=WHITE, italic=True, font=FONT_DISPLAY, align=PP_ALIGN.CENTER, line=1.05)],
+          size=10.5, color=WHITE, italic=True, font=FONT_DISPLAY, align=PP_ALIGN.CENTER, line=1.05)],
    anchor=MSO_ANCHOR.MIDDLE)
 
 notes(s, N15)
